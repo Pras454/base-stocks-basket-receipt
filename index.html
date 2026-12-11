@@ -42,9 +42,10 @@ let BLOCK=null;
 function read(){return ROWS.map((r,i)=>({sym:r[0],target:+document.getElementById("t"+i).value,
  cur:+document.getElementById("c"+i).value,price:+document.getElementById("p"+i).value}));}
 function refresh(){const rows=read(),tot=rows.reduce((s,r)=>s+r.cur,0);
- document.getElementById("total").textContent=tot.toFixed(2);
- rows.forEach((r,i)=>{const drift=(r.cur/tot*100)-r.target;
-  document.getElementById("d"+i).textContent=(drift>=0?"+":"")+drift.toFixed(1)+"%";});
+ document.getElementById("total").textContent=(isFinite(tot)?tot:0).toFixed(2);
+ document.getElementById("mkt").textContent=marketOpen()?"OPEN":"CLOSED";
+ rows.forEach((r,i)=>{const drift=tot>0?(r.cur/tot*100)-r.target:NaN;
+  document.getElementById("d"+i).textContent=isFinite(drift)?((drift>=0?"+":"")+drift.toFixed(1)+"%"):"–";});
  return{rows,tot};}
 document.addEventListener("input",refresh);
 async function sha(s){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));
@@ -52,16 +53,22 @@ async function sha(s){const b=await crypto.subtle.digest("SHA-256",new TextEncod
 async function plan(){
  const{rows,tot}=refresh(),out=document.getElementById("out");
  const wsum=rows.reduce((s,r)=>s+r.target,0);
- if(wsum!==100){out.textContent="REFUSED: target weights sum to "+wsum+"%, not 100%.";return;}
+ if(rows.some(r=>!isFinite(r.target)||!isFinite(r.cur)||!isFinite(r.price)||r.target<0||r.target>100||r.cur<0||r.price<=0)||!(tot>0)){
+  out.textContent="REFUSED: invalid input — targets 0–100%, holdings ≥ $0, prices > $0, total > $0.";return;}
+ if(Math.abs(wsum-100)>0.01){out.textContent="REFUSED: target weights sum to "+wsum.toFixed(2)+"%, not 100%.";return;}
+ BLOCK=await baseBlock(); // fresh block height at plan time, not page-load time
+ document.getElementById("blk").textContent=BLOCK??"unreachable (receipt will say so)";
  if(document.getElementById("usUser").checked){out.textContent="REFUSED: this agent does not plan tokenized-stock trades for US users.";return;}
  const open=marketOpen();
  const lines=rows.map(r=>{const want=tot*r.target/100,diff=want-r.cur;
   return `${diff>=0?"BUY ":"SELL"} ${r.sym}: $${Math.abs(diff).toFixed(2)} (${(Math.abs(diff)/r.price).toFixed(4)} shares @ $${r.price})`;});
- const receipt={v:1,ts:new Date().toISOString(),chain:"Base Sepolia (84532)",block:BLOCK,
+ let prev=null;try{prev=localStorage.getItem("basketReceiptPrev");}catch(e){}
+ const receipt={v:1,ts:new Date().toISOString(),chain:"Base Sepolia (84532)",block:BLOCK,prevReceiptSha256:prev,
   marketOpen:open,marketNote:"NYSE hours model; holidays not modelled",totalUSD:+tot.toFixed(2),
   rows,actions:lines,executable:open,
   note:open?"Unsigned plan only. No trade was sent.":"Market closed: plan is queued, NOT executable. Reference prices may be stale."};
  receipt.sha256=await sha(JSON.stringify(receipt));
+ try{localStorage.setItem("basketReceiptPrev",receipt.sha256);}catch(e){}
  out.textContent=lines.join("\n")+"\n\n"+(open?"":"⚠ MARKET CLOSED — queued, not executable.\n")
   +"\nReceipt SHA-256: "+receipt.sha256+"\n\n"+JSON.stringify(receipt,null,2);
 }
